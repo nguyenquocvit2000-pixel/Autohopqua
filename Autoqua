@@ -1,0 +1,204 @@
+local Players = game:GetService("Players")
+local VIM = game:GetService("VirtualInputManager")
+local TP = game:GetService("TeleportService")
+local Http = game:GetService("HttpService")
+local GuiService = game:GetService("GuiService")
+local lp = Players.LocalPlayer
+local gui = lp:WaitForChild("PlayerGui")
+local env = getgenv()
+
+-- CÀI ĐẶT
+local TEN_CHIEU = "ghost%s*bu"      -- khớp "Ghostburger", "Ghost Burger"
+local PHIM = {"R"}                  -- phím của chiêu, đổi nếu bạn gán phím khác
+local CLICK_CHUOT = true            -- click chuột thật vào nút chiêu
+local DELAY = 0.2
+local CHO_TOI_DA = 40               -- chờ vào trận lâu hơn số giây này thì đổi server (nil = tắt)
+local TEN_FILE = "nhat_qua_hop.lua"
+
+env.qua = not env.qua
+env.dangDoi = false
+
+if env.promptConn then env.promptConn:Disconnect() end
+env.promptConn = game:GetService("ProximityPromptService").PromptShown:Connect(function(p)
+    p.HoldDuration = 0
+end)
+
+-- ===== ĐỔI SERVER =====
+local qot = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+local req = request or http_request or (syn and syn.request) or (http and http.request)
+
+if env.qua and not (qot and isfile and isfile(TEN_FILE)) then
+    warn("Script sẽ KHÔNG tự chạy lại ở server mới: thiếu queue_on_teleport hoặc file " .. TEN_FILE)
+end
+
+local function layDanhSach()
+    local url = "https://games.roblox.com/v1/games/" .. game.PlaceId
+        .. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100"
+    local body = req and req({Url = url, Method = "GET"}).Body or game:HttpGet(url)
+    local ds = {}
+    for _, s in ipairs(Http:JSONDecode(body).data) do
+        if s.id ~= game.JobId and s.playing and s.playing < s.maxPlayers then
+            table.insert(ds, s.id)
+        end
+    end
+    return ds
+end
+
+local function doiServer(lyDo)
+    if env.dangDoi or not env.qua then return end
+    env.dangDoi = true
+    warn("Đổi server:", lyDo)
+    task.spawn(function()
+        if qot and not env.daHen then
+            env.daHen = true
+            pcall(qot, ([[
+                repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer
+                task.wait(3)
+                loadstring(readfile(%q))()
+            ]]):format(TEN_FILE))
+        end
+        local ds = {}
+        while env.qua do
+            if #ds == 0 then
+                local ok, kq = pcall(layDanhSach)
+                if ok then ds = kq else warn("Không lấy được danh sách server:", kq) end
+            end
+            local ok, loi = pcall(function()
+                if #ds > 0 then
+                    TP:TeleportToPlaceInstance(game.PlaceId, table.remove(ds, math.random(#ds)), lp)
+                else
+                    TP:Teleport(game.PlaceId, lp)
+                end
+            end)
+            if not ok then warn("Lỗi đổi server:", loi) end
+            task.wait(8)
+        end
+        env.dangDoi = false
+    end)
+end
+
+-- ===== THEO DÕI SURVIVOR =====
+local function thuMuc(ten)
+    local f = workspace:FindFirstChild("Players")
+    return f and f:FindFirstChild(ten)
+end
+
+local function giayConLai()
+    local nhan = gui:FindFirstChild("Time", true)
+    local m, s = (nhan and nhan:IsA("TextLabel") and nhan.Text or ""):match("(%d+):(%d+)")
+    return m and tonumber(m) * 60 + tonumber(s)
+end
+
+task.spawn(function()
+    local demCho = 0
+    while env.qua do
+        pcall(function()
+            local surv = thuMuc("Survivors")
+            if not surv then return end
+            for _, m in ipairs(surv:GetChildren()) do
+                local hum = m:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health <= 0 then doiServer(m.Name .. " đã chết") end
+            end
+            local char = lp.Character
+            local trongTran = char and (char.Parent == surv or char.Parent == thuMuc("Killers"))
+            local t = giayConLai()
+            if CHO_TOI_DA and #surv:GetChildren() > 0 and not trongTran and t and t > CHO_TOI_DA then
+                demCho = demCho + 1
+                if demCho >= 25 then doiServer("phải chờ " .. t .. " giây") end
+            else
+                demCho = 0
+            end
+        end)
+        task.wait(0.2)
+    end
+end)
+
+-- ===== AUTO ĂN GHOST BURGER =====
+local function khop(s) return s:lower():find(TEN_CHIEU) ~= nil end
+
+local function timTool()
+    for _, noi in ipairs({lp.Character, lp:FindFirstChild("Backpack")}) do
+        for _, t in ipairs(noi:GetChildren()) do
+            if t:IsA("Tool") and khop(t.Name) then return t end
+        end
+    end
+end
+
+local function timNut()
+    for _, v in ipairs(gui:GetDescendants()) do
+        local coChu = v:IsA("TextLabel") or v:IsA("TextButton")
+        if v:IsA("GuiObject") and (khop(v.Name) or (coChu and khop(v.Text))) then
+            local nut = v:IsA("GuiButton") and v
+                or v:FindFirstChildWhichIsA("GuiButton", true)
+                or v:FindFirstAncestorWhichIsA("GuiButton")
+            if nut then return nut end
+        end
+    end
+end
+
+local function bamNut(nut)
+    for _, ev in ipairs({"MouseButton1Down", "MouseButton1Click", "Activated", "MouseButton1Up"}) do
+        if getconnections then
+            for _, c in ipairs(getconnections(nut[ev])) do pcall(function() c:Fire() end) end
+        elseif firesignal then
+            pcall(firesignal, nut[ev])
+        end
+    end
+    if CLICK_CHUOT then
+        local p = nut.AbsolutePosition + nut.AbsoluteSize / 2
+        local y = p.Y + GuiService:GetGuiInset().Y
+        VIM:SendMouseButtonEvent(p.X, y, 0, true, game, 0)
+        VIM:SendMouseButtonEvent(p.X, y, 0, false, game, 0)
+    end
+end
+
+task.spawn(function()
+    local nut, daBao
+    while env.qua do
+        local ok, err = pcall(function()
+            local char = lp.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if not hum or hum.Health <= 0 then return end
+
+            for _, k in ipairs(PHIM) do
+                VIM:SendKeyEvent(true, Enum.KeyCode[k], false, game)
+                task.wait(0.05)
+                VIM:SendKeyEvent(false, Enum.KeyCode[k], false, game)
+            end
+
+            local tool = timTool()
+            if tool then
+                if tool.Parent ~= char then hum:EquipTool(tool) end
+                tool:Activate()
+                return
+            end
+            if not (nut and nut:IsDescendantOf(gui)) then nut = timNut() end
+            if nut then
+                bamNut(nut)
+            elseif not daBao then
+                daBao = true
+                warn("Không tìm thấy nút Ghost Burger, chỉ còn bấm phím:", table.concat(PHIM, ", "))
+            end
+        end)
+        if not ok then warn("Lỗi ăn burger:", err) end
+        task.wait(DELAY)
+    end
+end)
+
+-- ===== AUTO NHẶT QUÀ =====
+while env.qua do
+    for _, p in ipairs(workspace:GetDescendants()) do
+        local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+        local ten = p:IsA("ProximityPrompt") and p.Enabled and p:GetFullName():lower()
+        if env.qua and root and ten and not ten:find("shop")
+            and (ten:find("gift") or ten:find("present")) then
+            local vat = p.Parent
+            root.CFrame = vat:IsA("Attachment") and vat.WorldCFrame or vat:GetPivot()
+            task.wait(0.4)
+            p:InputHoldBegin()
+            task.wait(p.HoldDuration + 0.3)
+            p:InputHoldEnd()
+        end
+    end
+    task.wait(1)
+end
